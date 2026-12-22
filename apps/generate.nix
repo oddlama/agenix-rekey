@@ -136,14 +136,16 @@ let
         echo "[1;32m  Generating[m [34m"${escapeShellArg contextSecret.sourceFile}"[m [90m("${concatStringsSep "', '" (map escapeShellArg contextSecret.defs)}")[m"
         mkdir -p "$(dirname ${escapeShellArg contextSecret.sourceFile})"
 
-        {
-          ( ${contextSecret.script} ) || {
-            rc="$?"
-            exec 1>&-
-            die "Generator exited with status $rc."
-          }
-        } | ${ageMasterEncrypt} -o ${escapeShellArg contextSecret.sourceFile} \
-          || die "Failed to generate or encrypt secret."
+        # Don't pipe directly into age, since a generator's `decrypt` and age
+        # can't both use a hardware master identity at once
+        cleartext_b64=$(
+          ( ${contextSecret.script} ) | ${pkgs.coreutils}/bin/base64 -w 0
+        ) || die "Generator exited with status $?."
+        builtin printf '%s' "$cleartext_b64" \
+          | ${pkgs.coreutils}/bin/base64 -d \
+          | ${ageMasterEncrypt} -o ${escapeShellArg contextSecret.sourceFile} \
+          || die "Failed to encrypt secret."
+        unset cleartext_b64
 
         if [[ "$ADD_TO_GIT" == true ]]; then
           git add ${escapeShellArg contextSecret.sourceFile} \
